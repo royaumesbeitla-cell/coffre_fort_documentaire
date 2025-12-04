@@ -1,0 +1,91 @@
+version: '3.9'
+
+services:
+  # --- Mayan EDMS Core Services ---
+  postgres:
+    image: postgres:13-alpine
+    environment:
+      POSTGRES_USER: ${MAYAN_DATABASE_USER:-mayan}
+      POSTGRES_PASSWORD: ${MAYAN_DATABASE_PASSWORD:-mayanuserpass}
+      POSTGRES_DB: ${MAYAN_DATABASE_DB:-mayan}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - mayan_net
+    restart: unless-stopped
+
+  redis:
+    image: redis:6-alpine
+    networks:
+      - mayan_net
+    restart: unless-stopped
+
+  mayan:
+    image: mayanedms/mayanedms:s4.8
+    environment:
+      MAYAN_DATABASE_ENGINE: django.db.backends.postgresql
+      MAYAN_DATABASE_HOST: postgres
+      MAYAN_DATABASE_NAME: ${MAYAN_DATABASE_DB:-mayan}
+      MAYAN_DATABASE_PASSWORD: ${MAYAN_DATABASE_PASSWORD:-mayanuserpass}
+      MAYAN_DATABASE_USER: ${MAYAN_DATABASE_USER:-mayan}
+      MAYAN_DATABASE_CONN_MAX_AGE: 600
+      MAYAN_CELERY_BROKER_URL: redis://redis:6379/0
+      MAYAN_CELERY_RESULT_BACKEND: redis://redis:6379/1
+      MAYAN_DOCKER_WAIT: "postgres:5432 redis:6379"
+    volumes:
+      - mayan_data:/var/lib/mayan
+    networks:
+      - mayan_net
+    ports:
+      - "8080:8000"
+    depends_on:
+      - postgres
+      - redis
+    restart: unless-stopped
+
+  # --- Custom Services ---
+  
+  ai-service:
+    build: ./ai-service
+    image: coffre-fort-ai
+    environment:
+      - PORT=8001
+    networks:
+      - mayan_net
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    image: coffre-fort-backend
+    environment:
+      - MAYAN_API_URL=http://mayan:8000/api/v4/
+      - MAYAN_ADMIN_USER=${MAYAN_ADMIN_USER:-admin}
+      - MAYAN_ADMIN_PASSWORD=${MAYAN_ADMIN_PASSWORD:-adminpass}
+      - AI_SERVICE_URL=http://ai-service:8001
+    ports:
+      - "8000:8000"
+    networks:
+      - mayan_net
+    depends_on:
+      - mayan
+      - ai-service
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: coffre-fort-frontend
+    ports:
+      - "3000:80"
+    networks:
+      - mayan_net
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  mayan_data:
+
+networks:
+  mayan_net:
+    driver: bridge
